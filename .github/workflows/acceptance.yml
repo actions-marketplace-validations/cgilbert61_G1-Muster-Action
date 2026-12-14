@@ -1,0 +1,68 @@
+name: Action Acceptance Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  planted-faults-must-fail:
+    name: Planted Faults (Expect Gate Breach + SARIF + Signed Posture)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate ephemeral dual signing key for signed-mode test
+        id: genkey
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="v2.2.0"
+          curl -fsSL "https://github.com/cgilbert61/G1-Muster/releases/download/${VER}/muster_${VER}_linux_amd64" -o /tmp/muster
+          chmod +x /tmp/muster
+          /tmp/muster keygen --out /tmp/test-keys.json --pub /tmp/test-pub.json
+          echo "key<<EOF" >> "${GITHUB_OUTPUT}"
+          cat /tmp/test-keys.json >> "${GITHUB_OUTPUT}"
+          echo "" >> "${GITHUB_OUTPUT}"
+          echo "EOF" >> "${GITHUB_OUTPUT}"
+
+      - name: Run Action against planted-faults fixture (expect failure)
+        id: run_faults
+        continue-on-error: true
+        uses: ./
+        with:
+          path: fixtures/planted-faults
+          fail-on: harvestable-now
+          muster-version: v2.2.0
+          signing-key: ${{ steps.genkey.outputs.key }}
+
+      - name: Assert gate failed and SARIF + signed posture + CBOM were produced
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.run_faults.outcome }}" != "failure" ]; then
+            echo "Expected planted-faults fixture to fail policy gate, got ${{ steps.run_faults.outcome }}" >&2
+            exit 1
+          fi
+          test -s muster.sarif.json
+          test -s muster-posture.dsse.json
+          test -s muster-cbom.json
+          echo "Planted-faults acceptance check PASSED."
+
+  clean-fixture-must-pass:
+    name: Clean Repo Fixture (Expect Pass)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Action against clean fixture (unsigned SARIF mode)
+        uses: ./
+        with:
+          path: fixtures/clean
+          fail-on: classical-only
+          muster-version: v2.2.0

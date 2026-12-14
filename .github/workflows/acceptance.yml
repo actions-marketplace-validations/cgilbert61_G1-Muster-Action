@@ -40,6 +40,7 @@ jobs:
           fail-on: harvestable-now
           muster-version: v2.2.0
           signing-key: ${{ steps.genkey.outputs.key }}
+          upload-sarif: 'false'
 
       - name: Assert gate failed and SARIF + signed posture + CBOM were produced
         shell: bash

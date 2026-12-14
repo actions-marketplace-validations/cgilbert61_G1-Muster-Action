@@ -26,6 +26,10 @@ inputs:
     description: 'Optional G1 Muster dual signing key JSON (Ed25519 + ML-DSA-65). When omitted, emits SARIF 2.1.0 only without a signed posture record.'
     required: false
     default: ''
+  upload-sarif:
+    description: 'Upload generated SARIF 2.1.0 report to GitHub Code Scanning (default: true; set false for intentional test fixtures)'
+    required: false
+    default: 'true'
 
 outputs:
   sarif-file:
@@ -121,7 +125,7 @@ runs:
         fi
 
     - name: Upload SARIF 2.1.0 to GitHub Code Scanning
-      if: always() && hashFiles('muster.sarif.json') != ''
+      if: always() && inputs.upload-sarif == 'true' && hashFiles('muster.sarif.json') != ''
       uses: github/codeql-action/upload-sarif@v3
       continue-on-error: true
       with:

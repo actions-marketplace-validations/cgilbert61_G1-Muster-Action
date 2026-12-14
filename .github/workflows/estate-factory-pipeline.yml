@@ -48,6 +48,7 @@ jobs:
           fail-on: ${{ inputs.fail_on || 'none' }}
           muster-version: v2.2.0
           signing-key: ${{ steps.genkey.outputs.key }}
+          upload-sarif: 'false'
 
       - name: Publish Estate PQC Summary to Workflow Step Summary
         if: always() && hashFiles('muster.sarif.json') != ''

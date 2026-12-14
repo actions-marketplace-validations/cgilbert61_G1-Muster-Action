@@ -1,0 +1,75 @@
+name: Estate Factory PQC Pipeline (Live Action Run)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'fixtures/synthetic-estate/**'
+      - '.github/workflows/estate-factory-pipeline.yml'
+  schedule:
+    - cron: '0 13 * * 1'
+  workflow_dispatch:
+    inputs:
+      fail_on:
+        description: 'Policy gate mode (none, harvestable-now, classical-only)'
+        required: false
+        default: 'none'
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  scan-synthetic-estate:
+    name: Pull & Run cgilbert61/G1-Muster-Action@v1 on Estate Factory Snapshot
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate ephemeral Ed25519 + ML-DSA-65 signing key for signed posture & CBOM
+        id: genkey
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="v2.2.0"
+          curl -fsSL "https://github.com/cgilbert61/G1-Muster/releases/download/${VER}/muster_${VER}_linux_amd64" -o /tmp/muster-keygen
+          chmod +x /tmp/muster-keygen
+          /tmp/muster-keygen keygen --out /tmp/ephemeral-keys.json --pub /tmp/ephemeral-pub.json
+          echo "key<<EOF" >> "${GITHUB_OUTPUT}"
+          cat /tmp/ephemeral-keys.json >> "${GITHUB_OUTPUT}"
+          echo "" >> "${GITHUB_OUTPUT}"
+          echo "EOF" >> "${GITHUB_OUTPUT}"
+
+      - name: Run Published Marketplace Action (cgilbert61/G1-Muster-Action@v1)
+        id: muster
+        uses: cgilbert61/G1-Muster-Action@v1
+        with:
+          path: fixtures/synthetic-estate/financial-mid-meridian-01
+          fail-on: ${{ inputs.fail_on || 'none' }}
+          muster-version: v2.2.0
+          signing-key: ${{ steps.genkey.outputs.key }}
+
+      - name: Publish Estate PQC Summary to Workflow Step Summary
+        if: always() && hashFiles('muster.sarif.json') != ''
+        shell: bash
+        run: |
+          python3 - <<'PY' >> "${GITHUB_STEP_SUMMARY}"
+          import json
+          with open("muster.sarif.json", "r", encoding="utf-8") as f:
+              sarif = json.load(f)
+          props = sarif["runs"][0].get("properties", {})
+          cc = props.get("class_counts", {})
+          ec = props.get("exposure_counts", {})
+          lc = props.get("latency_counts", {})
+          print("## G1 Muster — Estate Factory PQC Pipeline Summary")
+          print(f"- **Target Snapshot:** `fixtures/synthetic-estate/financial-mid-meridian-01` (synthetic Estate Factory hosts)")
+          print(f"- **Posture SHA-256:** `{props.get('posture_sha256', 'unsigned')}`")
+          print(f"- **Signing Profile:** `{props.get('signing_profile', 'n/a')}`")
+          print("")
+          print("| Class Counts | Value | Exposure Queue | Value | Handshake Latency | Value |")
+          print("|---|---:|---|---:|---|---:|")
+          print(f"| `pqc` | {cc.get('pqc', 0)} | `harvestable-now` | {ec.get('harvestable_now', 0)} | `LATENCY-NONE` | {lc.get('latency_none', 0)} |")
+          print(f"| `hybrid` | {cc.get('hybrid', 0)} | `forge-later` | {ec.get('forge_later', 0)} | `LATENCY-PLUS-ONE-RTT` | {lc.get('latency_plus_one_rtt', 0)} |")
+          print(f"| `classical-only` | {cc.get('classical_only', 0)} | `breaks-at-q` | {ec.get('breaks_at_q', 0)} | `LATENCY-CHAIN-OVERSIZE` | {lc.get('latency_chain_oversize', 0)} |")
+          print(f"| `unknown` | {cc.get('unknown', 0)} | **SARIF Alerts** | {len(sarif['runs'][0].get('results', []))} | | |")
+          PY

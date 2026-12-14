@@ -1,0 +1,2 @@
+# SYNTHETIC — G1 Estate Factory
+curve25519-sha256

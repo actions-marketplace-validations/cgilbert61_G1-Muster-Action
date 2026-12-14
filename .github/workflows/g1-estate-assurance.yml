@@ -125,3 +125,14 @@ jobs:
           record: pedigree-record.dsse.json
           pub-key: /tmp/pedigree-pub.json
           pedigree-version: v1.0.0
+
+      - name: 5. Upload Assurance SARIF, Digest & Manifest Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: g1-estate-assurance-digest
+          if-no-files-found: ignore
+          path: |
+            muster.sarif.json
+            estate-auditor-digest.json
+            pedigree-manifest.json

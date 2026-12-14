@@ -1,6 +1,15 @@
 # G1 Muster — GitHub Action
 
-Thin composite GitHub Action for **[G1 Muster](https://github.com/cgilbert61/G1-Muster)** (G1163RT Security Labs · `#0284C7`). Zero telemetry, zero scanning logic in the Action itself — it downloads the pinned, SHA-256-verified Linux release binary of `muster`, scans your declared repository directory, uploads **SARIF 2.1.0** to GitHub Code Scanning, and enforces an exact-count policy gate.
+Zero-telemetry post-quantum cryptography (PQC) scanner for repositories — inspects real certificates, keys, and structured TLS/SSH configs, uploads **SARIF 2.1.0** to GitHub Code Scanning, and enforces an exact-count policy gate.
+
+```yaml
+- uses: cgilbert61/G1-Muster-Action@v1
+  with:
+    path: .
+    fail-on: harvestable-now
+```
+
+Thin composite Action for **[G1 Muster](https://github.com/cgilbert61/G1-Muster)** (G1163RT Security Labs · `#0284C7`) with zero scanning logic of its own: it downloads the pinned, SHA-256-verified Linux release binary of `muster`, runs Repo Mode (`muster scan <path>`), and enforces `muster gate`.
 
 ## What It Finds
 
@@ -9,14 +18,12 @@ Thin composite GitHub Action for **[G1 Muster](https://github.com/cgilbert61/G1-
 - **TLS / SSH / Data-Plane Configs:** nginx, Apache, HAProxy, OpenSSH (`sshd_config`), PostgreSQL, MySQL, Redis, HashiCorp Vault, plus deterministic YAML, JSON, and Java `.properties` TLS/cipher keys (Spring Boot, Envoy, Kubernetes, Traefik)
 - **Optional Live TLS Endpoints:** Pass `tls-targets` to probe live TLS 1.3 (`X25519MLKEM768`) negotiation and compute deterministic ML-DSA handshake latency estimates
 
-## Usage
+## Instant Fork Demo
 
-```yaml
-- uses: cgilbert61/G1-Muster-Action@v1
-  with:
-    path: .
-    fail-on: harvestable-now
-```
+Want to see the policy gate breach and pass in 30 seconds? Fork this repo and trigger **[`.github/workflows/acceptance.yml`](.github/workflows/acceptance.yml)**:
+
+- **`fixtures/planted-faults/`** (Spring Boot `application.properties`, `ingress-tls.yaml`, and `nginx.conf` with classical-only TLS) → **fails `muster gate --fail-on harvestable-now`** (exit `3`), uploads SARIF 2.1.0, and emits dual-signed `muster-posture.dsse.json` + CycloneDX 1.6 `muster-cbom.json`.
+- **`fixtures/clean/`** → **passes cleanly** (exit `0`) in unsigned SARIF mode.
 
 ### With Live TLS Targets & Dual-Signed Posture / CBOM Artifacts
 
@@ -52,9 +59,9 @@ Thin composite GitHub Action for **[G1 Muster](https://github.com/cgilbert61/G1-
 
 ## Limits
 
-- **Repo scope only:** A repository run covers **only** the declared `path` (plus any explicit `tls-targets`); everything outside the repo is attested as `never_declared` in the signed `CoverageStatement`. It does not inspect your cloud accounts, OS certificate stores, or remote servers.
+- **Repo scope only:** A repository run covers **only** the declared `path` (plus any explicit `tls-targets`); everything outside the repo is attested as `never_declared` in the signed `CoverageStatement`. It does not inspect cloud accounts, OS certificate stores, or remote servers.
 - **No source-code regex guessing:** G1 Muster inspects real certificates, keys, and structured TLS/SSH configuration files — it does not pattern-match application source code for crypto API calls.
-- **Full estate posture & safe remediation:** For full multi-host, Windows/macOS cert store, container, and AWS/Azure/GCP estate scans with rollback-protected fixes, use **[cgilbert61/G1-Muster](https://github.com/cgilbert61/G1-Muster)**.
+- **Full estate posture & safe remediation:** For full multi-host, Windows/macOS cert store, container, and AWS/Azure/GCP estate scans with rollback-protected fixes, use **[https://github.com/cgilbert61/G1-Muster](https://github.com/cgilbert61/G1-Muster)**.
 
 ## License
 

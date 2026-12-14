@@ -1,0 +1,127 @@
+name: G1 Estate Assurance Pipeline (Muster -> Transform -> Pedigree)
+
+on:
+  workflow_dispatch:
+    inputs:
+      estate_id:
+        description: 'Estate ID or snapshot label'
+        required: false
+        default: 'financial-mid-meridian-01'
+      fail_on_pqc:
+        description: 'Muster PQC gate (none, harvestable-now, classical-only)'
+        required: false
+        default: 'none'
+      fail_on_pedigree:
+        description: 'Pedigree gate (none, unpapered, revoked)'
+        required: false
+        default: 'none'
+
+permissions:
+  contents: read
+
+jobs:
+  estate-assurance:
+    name: Muster Scan -> Distill Digest -> Pedigree Attest & Verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate ephemeral Ed25519 + ML-DSA-65 signing keys
+        id: keys
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/cgilbert61/G1-Muster/releases/download/v2.2.0/muster_v2.2.0_linux_amd64" -o /tmp/muster
+          curl -fsSL "https://github.com/cgilbert61/G1-Pedigree/releases/download/v1.0.0/pedigree_v1.0.0_linux_amd64" -o /tmp/pedigree
+          chmod +x /tmp/muster /tmp/pedigree
+          /tmp/muster keygen --out /tmp/muster-keys.json --pub /tmp/muster-pub.json
+          /tmp/pedigree keygen --out /tmp/pedigree-keys.json --pub /tmp/pedigree-pub.json
+
+          echo "muster_key<<EOF" >> "${GITHUB_OUTPUT}"
+          cat /tmp/muster-keys.json >> "${GITHUB_OUTPUT}"
+          echo "" >> "${GITHUB_OUTPUT}"
+          echo "EOF" >> "${GITHUB_OUTPUT}"
+
+          echo "pedigree_key<<EOF" >> "${GITHUB_OUTPUT}"
+          cat /tmp/pedigree-keys.json >> "${GITHUB_OUTPUT}"
+          echo "" >> "${GITHUB_OUTPUT}"
+          echo "EOF" >> "${GITHUB_OUTPUT}"
+
+      - name: 1. Run G1 Muster Action (Repo Mode)
+        id: muster
+        uses: cgilbert61/G1-Muster-Action@v1
+        with:
+          path: fixtures/synthetic-estate/financial-mid-meridian-01
+          fail-on: ${{ inputs.fail_on_pqc || 'none' }}
+          muster-version: v2.2.0
+          signing-key: ${{ steps.keys.outputs.muster_key }}
+          upload-sarif: 'false'
+
+      - name: 2. Distill Auditor Digest & Emit pedigree-manifest.json
+        shell: bash
+        env:
+          ESTATE_ID: ${{ inputs.estate_id || 'financial-mid-meridian-01' }}
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib, json, os, time
+
+          def sha256_file(p):
+              with open(p, "rb") as f:
+                  return hashlib.sha256(f.read()).hexdigest()
+
+          with open("muster-posture.dsse.json", "rb") as f:
+              env = json.loads(f.read().decode("utf-8"))
+          payload_bytes = base64.b64decode(env["payload"])
+          posture = json.loads(payload_bytes.decode("utf-8"))
+          posture_sha = hashlib.sha256(payload_bytes).hexdigest()
+
+          with open("muster.sarif.json", "r", encoding="utf-8") as f:
+              sarif = json.load(f)
+          alerts = len(sarif.get("runs", [{}])[0].get("results", []))
+
+          digest = {
+              "schema": "g1.estate-auditor-digest/v1",
+              "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+              "estate_id": os.environ["ESTATE_ID"],
+              "posture_sha256": posture_sha,
+              "class_counts": posture.get("class_counts", {}),
+              "exposure_counts": posture.get("exposure_counts", {}),
+              "latency_counts": posture.get("latency_counts", {}),
+              "sarif_alerts": alerts,
+              "policy_note": "Exact counts and exposure classes only — zero readiness scores or grades.",
+          }
+          digest_bytes = json.dumps(digest, indent=2).encode("utf-8")
+          with open("estate-auditor-digest.json", "wb") as f:
+              f.write(digest_bytes)
+
+          manifest = {
+              "transformation": {"tool": "g1-estate-assurance-distiller", "version": "1.0.0"},
+              "inputs": [
+                  {"locator": "muster-posture.dsse.json", "sha256": sha256_file("muster-posture.dsse.json"), "record_ref": "muster-posture.dsse.json", "terms": ["internal-audit-only"]},
+                  {"locator": "muster.sarif.json", "sha256": sha256_file("muster.sarif.json"), "record_ref": "muster-posture.dsse.json"},
+                  {"locator": "muster-cbom.json", "sha256": sha256_file("muster-cbom.json"), "record_ref": "muster-posture.dsse.json"},
+              ],
+              "outputs": [
+                  {"locator": "estate-auditor-digest.json", "sha256": hashlib.sha256(digest_bytes).hexdigest(), "artifact_class": "auditor-digest"},
+              ],
+          }
+          with open("pedigree-manifest.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, indent=2)
+          print("Distilled estate-auditor-digest.json and emitted pedigree-manifest.json.")
+          PY
+
+      - name: 3. Run G1 Pedigree Action (Attest)
+        uses: cgilbert61/G1-Pedigree-Action@v1
+        with:
+          manifest: pedigree-manifest.json
+          fail-on: ${{ inputs.fail_on_pedigree || 'none' }}
+          pedigree-version: v1.0.0
+          signing-key: ${{ steps.keys.outputs.pedigree_key }}
+
+      - name: 4. Run G1 Pedigree Action (Verify)
+        uses: cgilbert61/G1-Pedigree-Action@v1
+        with:
+          mode: verify
+          record: pedigree-record.dsse.json
+          pub-key: /tmp/pedigree-pub.json
+          pedigree-version: v1.0.0
